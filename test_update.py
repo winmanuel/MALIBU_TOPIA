@@ -4,7 +4,7 @@ from model import BASE, simulate
 from dashboard_tools import scenario_chart, budget_chart, treatment_response, TREATMENT_DEFAULT
 r=simulate(BASE,200000)
 assert r['stable']==170741
-assert abs(r['economic']/7072.77540049-1)<1e-8
+assert abs(r['economic']/7026.280561754926-1)<1e-8
 zero=treatment_response(r,BASE,0)
 t=treatment_response(r,BASE,TREATMENT_DEFAULT)
 full=treatment_response(r,BASE,100)

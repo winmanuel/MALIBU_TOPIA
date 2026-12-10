@@ -102,7 +102,7 @@ def sidebar_risk_values(c,r):
     """Use exactly the current stakeholder valuation and latest completed PBD run."""
     _,_,pv,fd=valuation(c,r)
     return (float(pv[-1]),float(c['project_cost']*c['acceptable_pct']/100),
-            float(fd),float(365.25*c['years']*(1-c['availability']/100)))
+            float(fd),float(365*c['years']*(1-c['availability']/100)))
 
 def sidebar_risk_card(label,value,limit,unit):
     ratio=value/limit*100 if limit>0 else None
@@ -130,8 +130,8 @@ if 'result' not in st.session_state:
     st.session_state.audit=[]
 c=st.session_state.config;r=st.session_state.result; h=st.session_state.history; rc=st.session_state.run_config
 st.title('MALIBU-TOPIA')
-st.caption('Dynamic Geotechnical Risk Management System  •  Godwin Emmanuel  •  V1.4 • research prototype')
-st.warning('Research prototype, not an approved railway safety assessment. Reference report numbers are historical benchmarks; the reconstructed engine is not an exact reproduction. DS5 and D2 require engineering validation.')
+st.caption('Dynamic Geotechnical Risk Management System  •  Godwin Emmanuel Bandawa  •  V1.5 • research prototype')
+st.warning('Research prototype, not an approved railway safety assessment. The default numerical assessment reproduces Appendix A of the final report; alternative configurations remain conditional research scenarios. DS5 and D2 require engineering validation.')
 if st.session_state.get('workspace') not in WORKSPACES:
     st.session_state.workspace='Stakeholder'
 if st.session_state.get('engine_section') not in ENGINE_SECTIONS:
@@ -177,7 +177,7 @@ def stakeholder(prefix):
         new['availability']=d.number_input('Required availability (%)',0.,100.,float(c['availability']),.0001,format='%.4f')
         if st.form_submit_button('Update risk evaluation',type='primary'):
             st.session_state.config=new;st.session_state.audit.append({'action':'Stakeholder criteria / valuation update','configuration':copy.deepcopy(new)});st.rerun()
-    t,nom,pv,fd=valuation(c,r); lim=c['project_cost']*c['acceptable_pct']/100; ft=365.25*c['years']*(1-c['availability']/100)
+    t,nom,pv,fd=valuation(c,r); lim=c['project_cost']*c['acceptable_pct']/100; ft=365*c['years']*(1-c['availability']/100)
     st.subheader('Risk decision overview')
     st.caption(f'{CURVE_NAMES.get(rc["curve"],rc["curve"])} · {c["years"]} years · {r["n"]:,} Monte Carlo draws')
     a,b,d,e=st.columns(4);a.metric('Expected economic loss (PV)',money(pv[-1]));b.metric('Economic risk allowance',money(lim));d.metric('Expected service interruption',f'{fd:.3f} days');e.metric('Downtime allowance',f'{ft:.3f} days')
@@ -252,7 +252,7 @@ elif view=='Engineer':
                     st.session_state.config=new;st.session_state.run_config=copy.deepcopy(new);st.session_state.result=rr;st.session_state.history=hh;st.session_state.just_recalculated=True;st.session_state.engine_revision=revision+1;st.session_state.audit.append({'action':'Engineering recalculation','configuration':copy.deepcopy(new),'economic':float(rr['economic']),'functional':float(rr['functional'])});st.rerun()
                 except Exception as ex: st.error(str(ex))
     elif section==ENGINE_SECTIONS[1]:
-        st.subheader('Hazard analysis — embedded MPS19 curves');st.info('Active assessment: '+CURVE_NAMES.get(rc['curve'],rc['curve']));st.caption('Select a curve in Model configuration and recalculate. The active curve is shown in bold. Only recovered source curves are available; P16 and P84 are not fabricated. Rates reconstructed from rounded scenario rates.')
+        st.subheader('Hazard analysis — embedded MPS19 curves');st.info('Active assessment: '+CURVE_NAMES.get(rc['curve'],rc['curve']));st.caption('Select a curve in Model configuration and recalculate. The active curve is shown in bold. All five curves and annual exceedance rates are transcribed from final report Table 6 and Appendix A.')
         f=fig('Hazard curves','PGA (g)','Annual exceedance rate',True,True)
         for k,col in zip(CURVES,PALETTE):
             f.add_scatter(x=HAZ[k],y=HAZ.annual_rate,name=CURVE_NAMES.get(k,k),mode='lines+markers',line=dict(color=col,width=4 if k==rc['curve'] else 1.8,dash='solid' if k==rc['curve'] else 'dash'))
@@ -323,12 +323,12 @@ elif view=='Risk evaluation & treatment':
         a,b,d=st.columns(3)
         reduction=a.number_input('Target EDP reduction at every PGA (%)',0.,100.,float(settings['reduction']),1.,format='%.4f',help='Scales every existing EDP realisation by 1 − reduction/100. Original target α 0.70 → 0.40 gives 42.8571%.')
         priced=b.checkbox('Incremental mitigation cost is known',value=settings['priced'])
-        cost=d.number_input('Upfront incremental cost (€)',min_value=0.,value=float(settings['cost']),step=1000.,help='No priced treatment was recovered from the project. Zero is a placeholder until the cost is confirmed.')
+        cost=d.number_input('Upfront incremental cost (€)',min_value=0.,value=float(settings['cost']),step=1000.,help='The final report (p. 40) does not establish additional construction expenditure. Zero is a placeholder until the cost is confirmed.')
         if st.form_submit_button('Evaluate treatment benefits',type='primary'):
             settings={'reduction':reduction,'priced':priced,'cost':cost};st.session_state.treatment_settings=settings
     reduction=settings['reduction']; cost=settings['cost']; priced=settings['priced']
     tr=treatment_response(r,rc,reduction)
-    t,nom,pv,fd=valuation(c,r); _,tn,tpv,tfd=valuation(c,tr); e=float(pv[-1]); te=float(tpv[-1]); lim=c['project_cost']*c['acceptable_pct']/100; ft=365.25*c['years']*(1-c['availability']/100)
+    t,nom,pv,fd=valuation(c,r); _,tn,tpv,tfd=valuation(c,tr); e=float(pv[-1]); te=float(tpv[-1]); lim=c['project_cost']*c['acceptable_pct']/100; ft=365*c['years']*(1-c['availability']/100)
     benefit=e-te; saved_days=fd-tfd; epct=100*benefit/e if e else 0.; fpct=100*saved_days/fd if fd else 0.
     a,b,d,e_col=st.columns(4);a.metric('Target EDP reduction',f'{reduction:.2f}%');b.metric('Equivalent treated α',f'{rc["alpha"]*tr["scale"]:.3f}');d.metric('Avoided repair loss (PV)',money(benefit));e_col.metric('Avoided downtime',f'{saved_days:.3f} d')
     st.caption(f'At {c["years"]} years · inflation {c["inflation"]:g}% · discount {c["discount"]:g}% · economic risk reduction {epct:.1f}% · functional risk reduction {fpct:.1f}%.')
