@@ -1,0 +1,8 @@
+100 rows checked; max absolute difference 2.22e-16
+sensitivity.csv
+30 rows checked; max absolute difference 0.000134
+treatment.csv
+13 rows checked; max absolute difference 0.000134
+3 rows checked; max absolute difference 1.22e-05
+Interval weights, repeated-event comparison and equivalence checked.
+PASS: agreement with revised consolidation, not physical validation.
