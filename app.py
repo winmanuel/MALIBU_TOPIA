@@ -131,8 +131,8 @@ if 'result' not in st.session_state:
     st.session_state.audit=[]
 c=st.session_state.config;r=st.session_state.result; h=st.session_state.history; rc=st.session_state.run_config
 st.title('MALIBU-TOPIA')
-st.caption('Dynamic Geotechnical Risk Management System  •  Godwin Emmanuel Bandawa  •  V1.6 • research prototype')
-st.warning('Research prototype, not an approved railway safety assessment. The default numerical assessment reproduces Appendix A of the final report; alternative configurations remain conditional research scenarios. DS5 and D2 require engineering validation.')
+st.caption('Dynamic Geotechnical Risk Management System  •  Godwin Emmanuel Bandawa  ')
+st.warning('Research prototype, not an approved railway safety assessment. ')
 if st.session_state.get('workspace') not in WORKSPACES:
     st.session_state.workspace='Case Study Description'
 if st.session_state.get('engine_section') not in ENGINE_SECTIONS:

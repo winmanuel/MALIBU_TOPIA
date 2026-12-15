@@ -36,7 +36,7 @@ def render_case_study():
 The MALIBU-TOPIA case investigates this mechanism and asks whether the conventional reinforced-concrete design should be supplemented by deformation-accommodating measures.''')
         st.info('The geology is hypothetical, based on Corridor B of the Leggett Tunnel Game. The Firenze–Bologna high-speed railway is an infrastructure analogue, not evidence that the hypothetical fault exists on the actual line.')
     with right:
-        report_image('fault_tunnel.png', 'Report Figure 3 / cover: fault–tunnel interaction, schematic and not to scale.')
+        report_image('fault_tunnel.png', ' fault–tunnel interaction, schematic and not to scale.')
     a, b, c, d = st.columns(4)
     a.metric('Tunnel length', '5.50 km')
     b.metric('Nominal speed', '300 km/h')
@@ -66,14 +66,14 @@ The MALIBU-TOPIA case investigates this mechanism and asks whether the conventio
     st.subheader('01 · Geological and infrastructure setting')
     map_col, context_col = st.columns([0.85, 1.15], gap='large')
     with map_col:
-        report_image('corridor_b_map.png', 'Report Figure 1: Corridor B geological map. Source: Leggett Tunnel Game, supplied educational material.')
+        report_image('corridor_b_map.png', ' Corridor B geological map. Source: Leggett Tunnel Game, supplied educational material.')
     with context_col:
         st.markdown('''The selected alignment crosses an interpreted discontinuity between boreholes **BH11 and BH7**. The educational investigation records indicate clay/silt fault gouge, foliated and fractured rock, and uncertainty in groundwater conditions. These factors motivate a mechanical assessment of fault sliding.
 
 The longitudinal section indicates approximately **500–543 m of cover** and an apparent fault dip of roughly **52–53°**. A nominal true dip near 55° is reconstructed using an assumed section-to-strike angle, not directly measured. Groundwater pressure and fault strength at tunnel depth remain uncertain.''')
         st.markdown('**System boundary**')
         st.write('Direct restoration is modelled within a maximum 60 m zone, while damage there is assumed to interrupt both tracks and service through the entire tunnel. The original report uses a provisional local reference asset value of €4.5 million, not a verified whole-tunnel cost.')
-    report_image('longitudinal_section.png', 'Report Figure 2: longitudinal geological section, including the interpreted fault between BH11 and BH7. Source: Leggett Tunnel Game.')
+    report_image('longitudinal_section.png', ' longitudinal geological section, including the interpreted fault between BH11 and BH7. Source: Leggett Tunnel Game.')
 
     st.divider()
     st.subheader('02 · From earthquake to consequences')
@@ -92,7 +92,7 @@ The longitudinal section indicates approximately **500–543 m of cover** and an
                 with st.container(border=True):
                     st.markdown(f'**{title}**')
                     st.write(text)
-    report_image('system_response.png', 'Report Section 4.2.2.2: conceptual scheme of seismic loading, fault stability, fault displacement, track deformation and consequences.')
+    report_image('system_response.png', ' conceptual scheme of seismic loading, fault stability, fault displacement, track deformation and consequences.')
     st.caption('The original schematic is conceptual: the displayed damage thresholds are representative medians of probabilistic damage functions, not deterministic structural failure boundaries. The D1 response is a simplified proxy, not a measured track profile.')
     with st.expander('How the PBD calculation works'):
         st.markdown('''**IM → EDP → DS → DV.** Seismic intensity scenarios and their annual occurrence rates are combined with simulated mechanical response conditional on initial fault stability. Damage functions translate track deformation into damage exceedance probabilities; fragility and individual damage-state probabilities are then combined with repair costs and closure durations. The scenario-specific expected losses are weighted by occurrence rates and accumulated over the selected horizon.''')
