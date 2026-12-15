@@ -6,6 +6,7 @@ from plotly.subplots import make_subplots
 from scipy.special import ndtr
 from scipy.stats import gamma
 import streamlit as st
+from case_study import render_case_study
 from model import BASE,HAZ,LEVELS,run,hazard
 from dashboard_tools import D1_MEDIANS,D2_MEDIANS,TREATMENT_DEFAULT,scenario_chart,budget_chart,wavelength_chart,treatment_response
 st.set_page_config(page_title='MALIBU-TOPIA | DGRMS',page_icon='🚆',layout='wide')
@@ -58,7 +59,7 @@ CURVES=[x for x in HAZ.columns if x not in ['return_years','annual_rate']]
 CURVE_NAMES={'Mean':'Mean hazard','P2.5':'2.5th percentile','P16':'16th percentile','P84':'84th percentile','P97.5':'97.5th percentile'}
 SCENARIOS=[f'H{i}' for i in range(1,11)]
 ENGINE_SECTIONS=['Model configuration','Hazard','Mechanical response','Damage & fragility','Exposure & risk','Simulation accuracy & sensitivity','Stakeholder interaction']
-WORKSPACES=['Stakeholder','Engineer','Risk evaluation & treatment']
+WORKSPACES=['Case Study Description','Stakeholder','Engineer','Risk evaluation & treatment']
 
 def select_engine_section(section):
     # Separate persistent navigation state from Streamlit's page-local widget key.
@@ -130,10 +131,10 @@ if 'result' not in st.session_state:
     st.session_state.audit=[]
 c=st.session_state.config;r=st.session_state.result; h=st.session_state.history; rc=st.session_state.run_config
 st.title('MALIBU-TOPIA')
-st.caption('Dynamic Geotechnical Risk Management System  •  Godwin Emmanuel Bandawa  •  V1.5 • research prototype')
+st.caption('Dynamic Geotechnical Risk Management System  •  Godwin Emmanuel Bandawa  •  V1.6 • research prototype')
 st.warning('Research prototype, not an approved railway safety assessment. The default numerical assessment reproduces Appendix A of the final report; alternative configurations remain conditional research scenarios. DS5 and D2 require engineering validation.')
 if st.session_state.get('workspace') not in WORKSPACES:
-    st.session_state.workspace='Stakeholder'
+    st.session_state.workspace='Case Study Description'
 if st.session_state.get('engine_section') not in ENGINE_SECTIONS:
     st.session_state.engine_section=ENGINE_SECTIONS[0]
 def restore_reference():
@@ -200,7 +201,9 @@ def stakeholder(prefix):
     with b:
         f=fig('Expected cumulative service interruption','Year','Expected downtime (days)');f.add_scatter(x=np.r_[0,t],y=np.r_[0,r['annual_f']*t],name='Expected downtime',mode='lines',fill='tozeroy',fillcolor='rgba(54,126,184,.13)',line=dict(color='#367eb8',width=3));f.update_yaxes(rangemode='tozero');plot(f)
     st.caption('Model excludes direct shaking damage, human safety and other mechanisms outside fault-slip assessment.')
-if view=='Stakeholder':
+if view=='Case Study Description':
+    render_case_study()
+elif view=='Stakeholder':
     stakeholder('standalone')
 elif view=='Engineer':
     st.markdown('### Engineering workspace')
