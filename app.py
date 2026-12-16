@@ -150,6 +150,31 @@ def restore_reference():
     select_engine_section(ENGINE_SECTIONS[0])
     st.session_state.engine_revision=st.session_state.get('engine_revision',0)+1
 
+# MALIBU-TOPIA v1.8.3 stakeholder controls
+# MALIBU-TOPIA v1.8.1 financial scenario
+# Separate price-date scenario; do not modify interval probabilities or base-year risk.
+def financial_scenario(c, base_risk):
+    year = min(max(int(c.get('valuation_year', 50)), 0), int(c['years']))
+    inflation = float(c.get('inflation', 0.)) / 100
+    discount = float(c.get('discount', 0.)) / 100
+    nominal = float(base_risk) * (1 + inflation)**year
+    present = nominal / (1 + discount)**year
+    return year, nominal, present
+
+def show_financial_scenario(c, base_risk, limit):
+    year, nominal, present = financial_scenario(c, base_risk)
+    st.markdown('#### Inflation and discount-adjusted economic risk (illustrative)')
+    st.caption(f'Assumed consequence valuation in year {year}; inflation {c.get("inflation",0.):g}% and nominal discount {c.get("discount",0.):g}%.')
+    a,b,d = st.columns(3)
+    a.metric('Inflation-adjusted risk (nominal)', money(nominal), delta=f'{(nominal/base_risk-1)*100:+.2f}% vs base-date' if base_risk else None, delta_color='off')
+    b.metric('Discounted illustrative risk (PV)', money(present), delta=f'{(present/base_risk-1)*100:+.2f}% vs base-date' if base_risk else None, delta_color='off')
+    d.metric('Illustrative PV / base-date allowance', f'{100*present/limit:.2f}%' if limit else 'No allowance')
+    if present <= limit:
+        st.caption('Illustrative discounted value is within the base-date allowance.')
+    else:
+        st.caption('Illustrative discounted value exceeds the base-date allowance.')
+    st.caption('These financial values respond to the submitted inflation, discount and valuation year. They assume the governing-event consequence is valued in the selected year. The primary course risk, its formal tolerability decision and functional risk are unchanged.')
+
 with st.sidebar:
     st.markdown('### Navigation')
     view=st.radio('Workspace',WORKSPACES,key='workspace',label_visibility='collapsed')
@@ -165,6 +190,8 @@ with st.sidebar:
     st.caption(f'{CURVE_NAMES.get(rc["curve"],rc["curve"])} · {rc["domain"]} · {c["years"]} years · {r["n"]:,} draws')
     current_e,limit_e,current_f,limit_f=sidebar_risk_values(c,r)
     sidebar_risk_card('Economic risk (undiscounted)',current_e,limit_e,'€')
+    fin_year, fin_nominal, fin_pv = financial_scenario(c,current_e)
+    st.caption(f'Illustrative financial scenario (year {fin_year}): nominal {money(fin_nominal)} · discounted {money(fin_pv)}. Not the formal risk criterion.')
     sidebar_risk_card('Functional risk (expected downtime)',current_f,limit_f,'days')
     st.caption('Latest completed untreated assessment, evaluated against current stakeholder criteria. Mitigation comparisons remain in Risk evaluation & treatment.')
     st.divider()
@@ -172,21 +199,36 @@ with st.sidebar:
     st.caption('MPS19 node 7104 · embedded data · selectable hazard curves')
     st.button('Restore report configuration',on_click=restore_reference)
     st.download_button('Export current configuration',json.dumps(c,indent=2),'configuration.json','application/json')
+
+
+
+
+
 def stakeholder(prefix):
     with st.form(prefix+'_criteria'):
         st.subheader('Risk criteria')
         a,b,d=st.columns(3)
         new=copy.deepcopy(c)
         new['project_cost']=a.number_input('Economic criterion valuation (€)',min_value=1.,value=float(c['project_cost']),step=10000.)
-        new['annual_acceptable_pct']=b.number_input('Tolerable annual loss (% of criterion valuation)',0.,100.,float(c['annual_acceptable_pct']),.01,format='%.4f')
+        current_total_pct = float(c['annual_acceptable_pct'])*int(c['years'])
+        selected_total_pct = b.number_input('Tolerable loss over assessment period (%)', min_value=1, max_value=100, value=max(1,min(100,round(current_total_pct))), step=1, help='Whole percentage of criterion valuation for the full selected assessment horizon. Report default: 10% over 100 years (equivalent to 0.1% per year).',key=prefix+'_horizon_pct_v183')
+        if not 1 <= current_total_pct <= 100 or abs(current_total_pct-round(current_total_pct)) > 1e-8:
+            b.caption('Previous allowance is outside the whole-percentage range or fractional. The displayed value is a proposed rounded/bounded selection; it takes effect only after submission.')
         new['years']=d.number_input('Assessment horizon (years)',1,150,int(c['years']))
+        new['inflation']=a.number_input('Annual inflation (%)',0.,20.,float(c.get('inflation',0.)),.1,help='Used only in the separate financial scenario.')
+        new['discount']=b.number_input('Annual nominal discount (%)',0.,20.,float(c.get('discount',0.)),.1,help='Used only in the separate financial scenario.')
         new['availability']=d.number_input('Required availability (%)',0.,100.,float(c['availability']),.0001,format='%.4f')
+        new['valuation_year']=d.number_input('Assumed financial valuation year',0,150,min(int(c.get('valuation_year',50)),int(c['years'])),help='Illustrative price date; not an earthquake prediction. Capped at the submitted assessment horizon.')
+        new['valuation_year']=min(new['valuation_year'],new['years'])
+        st.caption('The selected percentage applies to the whole assessment period; changing the horizon does not multiply the selected allowance again. Click Update risk evaluation to apply all fields.')
         if st.form_submit_button('Update risk evaluation',type='primary'):
+            new['annual_acceptable_pct'] = float(selected_total_pct)/int(new['years'])
             st.session_state.config=new;st.session_state.audit.append({'action':'Stakeholder criteria / valuation update','configuration':copy.deepcopy(new)});st.rerun()
     t,nom,pv,fd=valuation(c,r); lim=economic_allowance(c); ft=365*c['years']*(1-c['availability']/100)
     st.subheader('Risk decision overview');st.caption(METHOD_NAMES[c['method']])
     st.caption(f'{CURVE_NAMES.get(rc["curve"],rc["curve"])} · {c["years"]} years · {r["n"]:,} Monte Carlo draws')
-    a,b,d,e=st.columns(4);a.metric('Economic risk',money(pv[-1]));b.metric('Economic risk allowance',money(lim));d.metric('Expected service interruption',f'{fd:.3f} days');e.metric('Downtime allowance',f'{ft:.3f} days')
+    a,b,d,e=st.columns(4);a.metric('Economic risk (base-date)',money(pv[-1]));b.metric('Economic risk allowance',money(lim));d.metric('Expected service interruption',f'{fd:.3f} days');e.metric('Downtime allowance',f'{ft:.3f} days')
+    show_financial_scenario(c,float(pv[-1]),float(lim))
     left,right=st.columns(2)
     for box,label,value,limit,unit in [(left,'Economic risk',pv[-1],lim,'€'),(right,'Functional risk',fd,ft,'days')]:
         with box:
@@ -195,8 +237,8 @@ def stakeholder(prefix):
             plot(budget_chart(label+' budget',value,limit,unit))
             if value>limit: st.caption('Red segment = risk above allowance. The centre percentage uses the actual allowance, not the pie total.')
             st.caption(f'Expected: {money(value) if unit=="€" else f"{value:.3f} days"} · Allowance: {money(limit) if unit=="€" else f"{limit:.3f} days"}')
-    st.caption('Economic criterion = annual allowable fraction × criterion valuation × reference period. Criterion valuation can differ from the exposed asset value used in V5. Downtime criterion is an expectation benchmark, not guaranteed availability.')
-    st.caption('Course risks are undiscounted; the governing event time is not modelled.')
+    st.caption(f"Full-period tolerance = {c['annual_acceptable_pct']*c['years']:g}% of criterion valuation (annual equivalent: {c['annual_acceptable_pct']:.4g}%). The criterion valuation can differ from V5 exposure. Downtime allowance is an expectation benchmark, not guaranteed availability.")
+    st.caption('Primary risks are undiscounted at base-date prices. Financial valuation is a separate scenario, not an event-timing model.')
     st.subheader('Risk versus reference period')
     st.caption('The trend charts focus on the predicted losses rather than compressing them against a much larger tolerance. The separate comparison above shows the available risk budget.')
     a,b=st.columns(2)
@@ -340,8 +382,10 @@ elif view=='Risk evaluation & treatment':
     with st.form('treatment'):
         a,b,d=st.columns(3)
         reduction=a.number_input('Target EDP reduction at every PGA (%)',0.,100.,float(settings['reduction']),1.,format='%.4f',help='Scales every existing EDP realisation by 1 − reduction/100. Original target α 0.70 → 0.40 gives 42.8571%.')
+        priced=b.checkbox('Incremental mitigation cost is known',value=settings.get('priced',False))
+        cost=d.number_input('Upfront incremental cost (€)',min_value=0.,value=float(settings.get('cost',0.)),step=1000.,help='Base-date euros; not a verified report cost.')
         if st.form_submit_button('Evaluate treatment benefits',type='primary'):
-            settings={'reduction':reduction,'priced':False,'cost':0.};st.session_state.treatment_settings=settings
+            settings={'reduction':reduction,'priced':priced,'cost':cost};st.session_state.treatment_settings=settings
     reduction=settings['reduction']; cost=settings['cost']; priced=settings['priced']
     tr=treatment_response(r,rc,reduction)
     t,nom,pv,fd=valuation(c,r); _,tn,tpv,tfd=valuation(c,tr); e=float(pv[-1]); te=float(tpv[-1]); lim=economic_allowance(c); ft=365*c['years']*(1-c['availability']/100)
@@ -365,3 +409,14 @@ elif view=='Risk evaluation & treatment':
     st.subheader('Modelled risk reduction')
     st.metric('Undiscounted economic risk reduction',money(benefit))
     st.caption('This difference is not a forecast of cumulative repair savings or net present benefit. Treatment performance remains an unverified engineering target.')
+    with st.expander('Illustrative financial treatment comparison', expanded=True):
+        year, nominal, present = financial_scenario(c,benefit)
+        st.caption(f'Both designs use the same assumed valuation year {year} and the stakeholder inflation and discount rates. Upfront cost is in base-date euros.')
+        a,b,d=st.columns(3)
+        a.metric('Nominal risk difference',money(nominal))
+        b.metric('Discounted risk difference',money(present))
+        if priced:
+            d.metric('Difference less entered cost',money(present-cost))
+        else:
+            d.metric('Difference less entered cost','Unpriced')
+        st.caption('Illustrative comparison only: not a lifetime investment appraisal or a verified benefit-cost assessment. Functional risk is not monetised.')
