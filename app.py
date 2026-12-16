@@ -7,7 +7,9 @@ from scipy.special import ndtr
 from scipy.stats import gamma
 import streamlit as st
 from case_study import render_case_study
-from model import BASE,HAZ,LEVELS,run,hazard
+from model import BASE,HAZ,LEVELS,run,hazard,COURSE,METHOD_NAMES,interval_probs,valuation,functional_trend,risk_at,economic_allowance
+from report_reference import show_report_reference
+# MALIBU-TOPIA v1.8 course-only revision
 from dashboard_tools import D1_MEDIANS,D2_MEDIANS,TREATMENT_DEFAULT,scenario_chart,budget_chart,wavelength_chart,treatment_response
 st.set_page_config(page_title='MALIBU-TOPIA | DGRMS',page_icon='🚆',layout='wide')
 st.markdown('''<style>
@@ -97,12 +99,10 @@ def check(c):
         if k=='stiffness_MPa_m' and v[0]<=0: raise ValueError('Stiffness must be positive.')
         if k in ['dip_deg','friction_deg'] and v[2]>=90: raise ValueError('Angles must be below 90 degrees.')
 # Financial assumptions can be recomputed without mechanics.
-def valuation(c,r):
-    T=c['years']; t=np.arange(1,T+1); nom=np.cumsum(r['annual_e']*(1+c['inflation']/100)**t);pv=np.cumsum(r['annual_e']*((1+c['inflation']/100)/(1+c['discount']/100))**t); return t,nom,pv,r['annual_f']*T
 def sidebar_risk_values(c,r):
     """Use exactly the current stakeholder valuation and latest completed PBD run."""
     _,_,pv,fd=valuation(c,r)
-    return (float(pv[-1]),float(c['project_cost']*c['acceptable_pct']/100),
+    return (float(pv[-1]),float(economic_allowance(c)),
             float(fd),float(365*c['years']*(1-c['availability']/100)))
 
 def sidebar_risk_card(label,value,limit,unit):
@@ -123,6 +123,10 @@ def sidebar_risk_card(label,value,limit,unit):
       <div class="sidebar-risk-status" style="color:{color}">{'Within modelled criterion' if within else 'Exceeds modelled criterion'}</div>
     </div>''',unsafe_allow_html=True)
 
+if st.session_state.get('hazard_schema') != 'v1.8-course':
+    for key in ('config','result','history','run_config','sensitivity_results','treatment_settings','_risk_method'):
+        st.session_state.pop(key,None)
+    st.session_state.hazard_schema='v1.8-course'
 if 'config' not in st.session_state: st.session_state.config=copy.deepcopy(BASE)
 if 'result' not in st.session_state:
     with st.spinner('Calculating reference assessment (200,000 realisations)…'):
@@ -154,34 +158,35 @@ with st.sidebar:
             st.session_state['_sidebar_engine_nav']=st.session_state.engine_section
         st.selectbox('Jump to engineering section',ENGINE_SECTIONS,key='_sidebar_engine_nav',on_change=remember_sidebar_section,help='Alternative navigation if the top menu is not pinned in your browser.')
     st.divider()
+    st.markdown('### Hazard formulation')
+    c['method']=COURSE
+    st.caption('Course formulation — maximum-PGA interval probabilities (undiscounted).')
     st.markdown('### Risk & tolerability')
     st.caption(f'{CURVE_NAMES.get(rc["curve"],rc["curve"])} · {rc["domain"]} · {c["years"]} years · {r["n"]:,} draws')
     current_e,limit_e,current_f,limit_f=sidebar_risk_values(c,r)
-    sidebar_risk_card('Economic risk (present value)',current_e,limit_e,'€')
+    sidebar_risk_card('Economic risk (undiscounted)',current_e,limit_e,'€')
     sidebar_risk_card('Functional risk (expected downtime)',current_f,limit_f,'days')
     st.caption('Latest completed untreated assessment, evaluated against current stakeholder criteria. Mitigation comparisons remain in Risk evaluation & treatment.')
     st.divider()
-    st.markdown('**Original report benchmark**  \n100 years · 200,000 draws  \n€7,030 · 0.362 days')
+    st.markdown('**Revised report benchmark**  \n100 years · 200,000 draws  \n'+('€6,548 · 0.335478 days'))
     st.caption('MPS19 node 7104 · embedded data · selectable hazard curves')
     st.button('Restore report configuration',on_click=restore_reference)
     st.download_button('Export current configuration',json.dumps(c,indent=2),'configuration.json','application/json')
 def stakeholder(prefix):
     with st.form(prefix+'_criteria'):
-        st.subheader('Risk criteria and financial assumptions')
+        st.subheader('Risk criteria')
         a,b,d=st.columns(3)
         new=copy.deepcopy(c)
-        new['project_cost']=a.number_input('Initial project cost (€)',min_value=1.,value=float(c['project_cost']),step=10000.)
-        new['acceptable_pct']=b.number_input('Acceptable loss (% of initial cost)',0.,100.,float(c['acceptable_pct']),.1)
+        new['project_cost']=a.number_input('Economic criterion valuation (€)',min_value=1.,value=float(c['project_cost']),step=10000.)
+        new['annual_acceptable_pct']=b.number_input('Tolerable annual loss (% of criterion valuation)',0.,100.,float(c['annual_acceptable_pct']),.01,format='%.4f')
         new['years']=d.number_input('Assessment horizon (years)',1,150,int(c['years']))
-        new['inflation']=a.number_input('Annual inflation (%)',0.,20.,float(c['inflation']),.1)
-        new['discount']=b.number_input('Annual nominal discount (%)',0.,20.,float(c['discount']),.1)
         new['availability']=d.number_input('Required availability (%)',0.,100.,float(c['availability']),.0001,format='%.4f')
         if st.form_submit_button('Update risk evaluation',type='primary'):
             st.session_state.config=new;st.session_state.audit.append({'action':'Stakeholder criteria / valuation update','configuration':copy.deepcopy(new)});st.rerun()
-    t,nom,pv,fd=valuation(c,r); lim=c['project_cost']*c['acceptable_pct']/100; ft=365*c['years']*(1-c['availability']/100)
-    st.subheader('Risk decision overview')
+    t,nom,pv,fd=valuation(c,r); lim=economic_allowance(c); ft=365*c['years']*(1-c['availability']/100)
+    st.subheader('Risk decision overview');st.caption(METHOD_NAMES[c['method']])
     st.caption(f'{CURVE_NAMES.get(rc["curve"],rc["curve"])} · {c["years"]} years · {r["n"]:,} Monte Carlo draws')
-    a,b,d,e=st.columns(4);a.metric('Expected economic loss (PV)',money(pv[-1]));b.metric('Economic risk allowance',money(lim));d.metric('Expected service interruption',f'{fd:.3f} days');e.metric('Downtime allowance',f'{ft:.3f} days')
+    a,b,d,e=st.columns(4);a.metric('Economic risk',money(pv[-1]));b.metric('Economic risk allowance',money(lim));d.metric('Expected service interruption',f'{fd:.3f} days');e.metric('Downtime allowance',f'{ft:.3f} days')
     left,right=st.columns(2)
     for box,label,value,limit,unit in [(left,'Economic risk',pv[-1],lim,'€'),(right,'Functional risk',fd,ft,'days')]:
         with box:
@@ -190,16 +195,17 @@ def stakeholder(prefix):
             plot(budget_chart(label+' budget',value,limit,unit))
             if value>limit: st.caption('Red segment = risk above allowance. The centre percentage uses the actual allowance, not the pie total.')
             st.caption(f'Expected: {money(value) if unit=="€" else f"{value:.3f} days"} · Allowance: {money(limit) if unit=="€" else f"{limit:.3f} days"}')
-    st.caption('The economic criterion compares present-value loss with base-date project cost. Zero discount makes loss nominal. The downtime criterion is an expectation, not guaranteed availability. €4.5M is the provisional exposed section value.')
-    st.subheader('How risk accumulates over time')
+    st.caption('Economic criterion = annual allowable fraction × criterion valuation × reference period. Criterion valuation can differ from the exposed asset value used in V5. Downtime criterion is an expectation benchmark, not guaranteed availability.')
+    st.caption('Course risks are undiscounted; the governing event time is not modelled.')
+    st.subheader('Risk versus reference period')
     st.caption('The trend charts focus on the predicted losses rather than compressing them against a much larger tolerance. The separate comparison above shows the available risk budget.')
     a,b=st.columns(2)
     with a:
-        f=fig('Expected cumulative economic loss','Year','Expected loss (€)');f.add_scatter(x=np.r_[0,t],y=np.r_[0,pv],name='Present value',mode='lines',fill='tozeroy',fillcolor='rgba(22,135,126,.13)',line=dict(color='#16877e',width=3));
+        f=fig('Economic risk versus reference period','Reference period (years)','Expected loss (€)');f.add_scatter(x=np.r_[0,t],y=np.r_[0,pv],name='Course risk',mode='lines',fill='tozeroy',fillcolor='rgba(22,135,126,.13)',line=dict(color='#16877e',width=3));
         if not np.allclose(nom,pv):line(f,np.r_[0,t],np.r_[0,nom],'Nominal','#d99a42')
         f.update_yaxes(rangemode='tozero',tickprefix='€');plot(f)
     with b:
-        f=fig('Expected cumulative service interruption','Year','Expected downtime (days)');f.add_scatter(x=np.r_[0,t],y=np.r_[0,r['annual_f']*t],name='Expected downtime',mode='lines',fill='tozeroy',fillcolor='rgba(54,126,184,.13)',line=dict(color='#367eb8',width=3));f.update_yaxes(rangemode='tozero');plot(f)
+        f=fig('Functional risk versus reference period','Reference period (years)','Expected downtime (days)');f.add_scatter(x=np.r_[0,t],y=np.r_[0,functional_trend(c,r,t)],name='Expected downtime',mode='lines',fill='tozeroy',fillcolor='rgba(54,126,184,.13)',line=dict(color='#367eb8',width=3));f.update_yaxes(rangemode='tozero');plot(f)
     st.caption('Model excludes direct shaking damage, human safety and other mechanisms outside fault-slip assessment.')
 if view=='Case Study Description':
     render_case_study()
@@ -213,6 +219,7 @@ elif view=='Engineer':
     with st.container(key='engine_navigation'):
         section=st.radio('Engineering section',ENGINE_SECTIONS,horizontal=True,key='_engine_nav',on_change=remember_engine_section,label_visibility='collapsed')
     st.divider()
+    st.caption(METHOD_NAMES[c['method']])
     st.caption(f'Active assessment: {CURVE_NAMES.get(rc["curve"],rc["curve"])} · {rc["domain"]} · {r["n"]:,} draws | {section}')
     if section==ENGINE_SECTIONS[0]:
         if st.session_state.pop('just_recalculated',False):
@@ -231,16 +238,16 @@ elif view=='Engineer':
                 st.caption('Same 10 mm amplitude; different spatial wavelengths. Illustration only, not the fault deformation profile.')
         defaults=c['medians'] if domain==c['domain'] else (D2_MEDIANS if domain=='D2' else D1_MEDIANS)
         if domain=='D2':
-            st.info('D2 starter medians at 300 km/h: 8, 12, 18 mm (AL, IL, IAL proxies); DS4/DS5 retain 30/60 mm assumed medians. Editable. EN 13848-5:2017 Table B.3 ranges: AL 8–12 mm, IL 10–14 mm; Table 4 IAL 18 mm. Not calibrated structural damage limits.')
+            st.info('D2 starter representative EDP values at 300 km/h: 8, 12, 18 mm (AL, IL, IAL proxies); DS4/DS5 retain 30/60 mm assumed medians. Editable. EN 13848-5:2017 Table B.3 ranges: AL 8–12 mm, IL 10–14 mm; Table 4 IAL 18 mm. Not calibrated structural damage limits.')
         with st.form('eng'):
 
             new=copy.deepcopy(c); new['curve']=st.selectbox('Seismic hazard curve',CURVES,index=CURVES.index(c['curve']),format_func=lambda x:CURVE_NAMES.get(x,x)); st.subheader('Mechanical properties and seismic loading transfer'); st.caption('Triangular min / mode / max; equal bounds produce a fixed value. ηd and ηo govern seismic loading transfer; α governs displacement transfer.')
             edited=st.data_editor(pd.DataFrame([{'Parameter':PARAM_LABELS[k],'Min':v[0],'Mode':v[1],'Max':v[2]} for k,v in c['parameters'].items()]),disabled=['Parameter'],column_config={'Parameter':st.column_config.TextColumn('Physical parameter (unit)',width='large'),'Min':st.column_config.NumberColumn('Minimum'),'Mode':st.column_config.NumberColumn('Most likely'),'Max':st.column_config.NumberColumn('Maximum')},hide_index=True,use_container_width=True,key='params_'+str(hash(json.dumps(c,sort_keys=True))))
             new['parameters']={k:[float(row.Min),float(row.Mode),float(row.Max)] for k,row in zip(c['parameters'],edited.itertuples())}
-            a,b,d=st.columns(3);new['alpha']=a.number_input('α displacement transfer',0.,1.,float(c['alpha']),.05);new['beta']=b.number_input('Damage log dispersion β',.01,2.,float(c['beta']),.05);new['seed']=d.number_input('Random seed',0,2**32-1,int(c['seed']))
+            a,b,d=st.columns(3);new['alpha']=a.number_input('α displacement transfer',0.,1.,float(c['alpha']),.05);new['beta']=b.number_input('Damage log dispersion β',0.,2.,float(c['beta']),.05);new['seed']=d.number_input('Random seed',0,2**32-1,int(c['seed']))
             new['domain']=domain; new['wavelength']=b.number_input('Wavelength (m)',3.01 if domain=='D1' else 25.01,25. if domain=='D1' else 70.,float(c['wavelength'] if domain==c['domain'] else (15 if domain=='D1' else 45)),.5,key=f'wavelength_{domain}_{revision}');new['asset_cost']=d.number_input('Exposed asset value (€)',1.,value=float(c['asset_cost']))
-            st.caption('D1: 3–25 m; D2: >25–70 m. D2 uses standard-informed starter medians pending confirmation of compatible EDP. The existing mechanical EDP is a D1 proxy.')
-            new['d2_confirmed']=st.checkbox('I have verified D2 EDP compatibility and accept or have edited the proposed thresholds',value=c.get('d2_confirmed',False) if domain==c['domain'] else False,key=f'd2_confirm_{domain}_{revision}')
+            st.caption('D1: 3–25 m; D2: >25–70 m. D2 uses standard-informed representative EDP values pending confirmation of compatible EDP. The existing mechanical EDP is a D1 proxy.')
+            new['d2_confirmed']=st.checkbox('I have verified D2 EDP compatibility and accept or have edited the proposed representative EDP values',value=c.get('d2_confirmed',False) if domain==c['domain'] else False,key=f'd2_confirm_{domain}_{revision}')
             new['ds5']=st.checkbox('Enable DS5 extension (otherwise original DS0–DS4)',value=c['ds5']);new['ds5_confirmed']=st.checkbox('I accept the entered DS5 assumptions as an exploratory scenario',value=c.get('ds5_confirmed',False))
             st.caption('DS5 starter values 60 mm, €4.5M and 180 days are illustrative, not report values.')
             table=pd.DataFrame({'DS':list(range(6)),'Median_mm':[0.]+list(defaults),'Cost_EUR':c['costs'],'Downtime_days':c['days']})
@@ -261,8 +268,13 @@ elif view=='Engineer':
             f.add_scatter(x=HAZ[k],y=HAZ.annual_rate,name=CURVE_NAMES.get(k,k),mode='lines+markers',line=dict(color=col,width=4 if k==rc['curve'] else 1.8,dash='solid' if k==rc['curve'] else 'dash'))
         plot(f);f=fig('Probability of at least one exceedance','PGA (g)',f'Probability in {c["years"]} years')
         for k in CURVES:line(f,HAZ[k],-np.expm1(-HAZ.annual_rate*c['years']),CURVE_NAMES.get(k,k))
-        plot(f);plot(scenario_chart(r))
-        st.dataframe(pd.DataFrame({'Scenario':SCENARIOS,'PGA_g':r['pga'],'Annual_rate':r['rates'],'P(at least one)':-np.expm1(-r['rates']*c['years'])}),hide_index=True)
+        plot(f);plot(scenario_chart(r,c['years'],c['method']))
+        hbin=interval_probs(r['rates'],c['years'])
+        st.caption(f'Represented maximum-PGA probability: {hbin.sum():.4%}; probability below the first represented PGA (including no represented event): {1-hbin.sum():.4%}.')
+        st.latex(r'H_k=e^{-T_L\lambda(a_{k+1})}-e^{-T_L\lambda(a_k)}')
+        st.latex(r'R=\sum_k H_k V_k E')
+        st.caption('Interval probabilities describe the maximum PGA in each bin over the reference period.')
+        st.dataframe(pd.DataFrame({'Scenario':SCENARIOS,'PGA_g':r['pga'],'Annual_occurrence_rate':r['rates'],'Interval_probability':hbin}),hide_index=True)
     elif section==ENGINE_SECTIONS[2]:
         st.metric('Initially stable samples',f'{r["stable"]:,} / {r["n"]:,}');st.caption('All downstream results conditional on initial stability; rejected samples not assigned zero risk.')
         k=st.select_slider('Hazard scenario',options=list(range(1,11)),value=10)-1; x=r['edp'][k];pos=x[x>0]; st.metric('Zero deformation probability',f'{(x==0).mean():.2%}')
@@ -274,7 +286,7 @@ elif view=='Engineer':
         plot(f)
     elif section==ENGINE_SECTIONS[3]:
         m=np.array(rc['medians'][:5 if rc['ds5'] else 4]); xx=np.linspace(.001,max(m)*2,400); f=fig('V3 — Damage model: P(DS ≥ dsᵢ | EDP)','Track deviation (mm)','Probability of exceedance')
-        for i,v in enumerate(m):line(f,xx,ndtr(np.log(xx/v)/rc['beta']),f'DS{i+1}',PALETTE[i])
+        for i,v in enumerate(m):line(f,xx,(xx>=v).astype(float) if rc['beta']==0 else ndtr(np.log(xx/v)/rc['beta']),f'DS{i+1}',PALETTE[i])
         plot(f);f=fig('V4 — Fragility curves: P(DS ≥ dsᵢ | IM)','PGA (g)','P(DS ≥ j | PGA)')
         for i in range(len(m)):line(f,r['pga'],r['fragility'][:,i],f'DS{i+1}',PALETTE[i])
         plot(f);f=fig('V4 — Damage state probability curves: P(DS = dsᵢ | IM)','PGA (g)','Probability')
@@ -284,19 +296,19 @@ elif view=='Engineer':
             st.dataframe(pd.DataFrame(r['probabilities'],columns=[f'DS{i}' for i in range(len(m)+1)]).assign(PGA_g=r['pga']),hide_index=True)
         wl=rc['wavelength'];x=np.linspace(0,150,1000);f=fig(f'{rc["domain"]} wavelength illustration — λ = {wl:g} m','Distance along track (m)','Illustrative deviation (mm)');line(f,x,10*np.sin(2*np.pi*x/wl),'10 mm sinusoid');plot(f)
     elif section==ENGINE_SECTIONS[4]:
-        t,nom,pv,fd=valuation(c,r);a,b=st.columns(2);a.metric('Economic risk (PV)',money(pv[-1]));b.metric('Functional risk',f'{fd:.3f} days')
+        t,nom,pv,fd=valuation(c,r);a,b=st.columns(2);a.metric('Economic risk',money(pv[-1]));b.metric('Functional risk',f'{fd:.3f} days')
         f=fig('V5 — Vulnerability functions','PGA (g)','Expected degree of loss');line(f,r['pga'],r['loss_e'],'Economic','#367eb8');line(f,r['pga'],r['loss_f'],'Functional','#d99a42');plot(f)
-        factor=sum(((1+c['inflation']/100)/(1+c['discount']/100))**t);cost=r['cost_contrib']*(factor/sum(((1+rc['inflation']/100)/(1+rc['discount']/100))**np.arange(1,rc['years']+1)));days=r['day_contrib']*c['years']/rc['years']
+        cost,days=risk_at(c,r)
         f=fig('Economic risk disaggregation','PGA (g)','Expected loss (€)');f.add_bar(x=r['pga'],y=cost,marker_color='#16877e');plot(f);f=fig('Functional risk disaggregation','PGA (g)','Expected downtime (days)');f.add_bar(x=r['pga'],y=days,marker_color='#367eb8');plot(f)
-        out=pd.DataFrame({'PGA_g':r['pga'],'Annual_rate':r['rates'],'Economic_risk_EUR':cost,'Functional_risk_days':days});st.dataframe(out,hide_index=True);st.download_button('Download scenario risk CSV',out.to_csv(index=False),'risk.csv')
+        out=pd.DataFrame({'PGA_g':r['pga'],'Annual_occurrence_rate':r['rates'],'Interval_probability':interval_probs(r['rates'],c['years']),'Economic_consequence_EUR':r['Ce'],'Functional_consequence_days':r['Cf'],'Economic_risk_EUR':cost,'Functional_risk_days':days,'Method':c['method'],'Years':c['years']});st.dataframe(out,hide_index=True);st.download_button('Download scenario risk CSV',out.to_csv(index=False),'risk.csv')
     elif section==ENGINE_SECTIONS[5]:
-        st.subheader('Monte Carlo convergence and estimation precision');st.dataframe(h.rename(columns={'n':'Realisations','stable':'Initially stable','economic':'Economic risk (€)','functional':'Functional risk (days)','e_se':'Economic MC standard error (€)','f_se':'Functional MC standard error (days)','change_pct':'Maximum risk change (%)','stop':'Early stop triggered'}),hide_index=True);st.caption('Sample budgets are separately regenerated with the same seed to preserve the original 200k sampling order; they are not nested. Early stop requires both risk changes and both 95% MC half-widths within tolerance, plus extreme-state fragility stability.')
+        st.subheader('Monte Carlo convergence and estimation precision');st.caption('Convergence history applies to '+METHOD_NAMES[rc.get('method',COURSE)]+f' at {rc["years"]} years. Recalculate to refresh for the active reference period.');st.dataframe(h.rename(columns={'n':'Realisations','stable':'Initially stable','economic':'Economic risk (€)','functional':'Functional risk (days)','e_se':'Economic MC standard error (€)','f_se':'Functional MC standard error (days)','change_pct':'Maximum risk change (%)','stop':'Early stop triggered'}),hide_index=True);st.caption('Sample budgets are separately regenerated with the same seed to preserve the original 200k sampling order; they are not nested. Early stop requires both risk changes and both 95% MC half-widths within tolerance, plus extreme-state fragility stability.')
         f=fig('Monte Carlo convergence','Draws','Economic risk (€)',True);f.add_scatter(x=h.n,y=h.economic,error_y=dict(type='data',array=1.96*h.e_se),mode='lines+markers');plot(f)
         f=fig('Functional convergence','Draws','Expected downtime (days)',True);f.add_scatter(x=h.n,y=h.functional,error_y=dict(type='data',array=1.96*h.f_se),mode='lines+markers');plot(f)
         st.divider();st.subheader('Sensitivity analysis — influence of engineering parameters');st.caption('One-at-a-time comparison using 50,000 draws per setting.');
-        sensitivity_key=json.dumps({'engineering':rc,'years':c['years'],'inflation':c['inflation'],'discount':c['discount']},sort_keys=True)
+        sensitivity_key=json.dumps({'engineering':rc,'method':c['method'],'years':c['years']},sort_keys=True)
         if st.button('Run parameter sensitivity analysis'):
-            base=copy.deepcopy(rc); base['years']=c['years'];base['inflation']=c['inflation'];base['discount']=c['discount'];br,_=cached(base,(50000,),1.,False); rows=[]
+            base=copy.deepcopy(rc); base['method']=c['method'];base['years']=c['years'];br,_=cached(base,(50000,),1.,False); rows=[]
             for k,lo,hi in [('alpha',.4,1.),('stiffness_MPa_m',.5,1.5),('friction_deg',.8,1.2)]:
                 values=[]
                 for v in [lo,hi]:
@@ -311,11 +323,14 @@ elif view=='Engineer':
             rows=saved['rows']
             f=fig('Exploratory one-at-a-time sensitivity','Change in expected loss (€)','Parameter');f.update_yaxes(type='category');f.add_bar(y=[x[0] for x in rows],x=[x[1] for x in rows],orientation='h',name='Lower setting');f.add_bar(y=[x[0] for x in rows],x=[x[2] for x in rows],orientation='h',name='Upper setting');plot(f)
 
+        with st.expander('Full revised report sensitivity and treatment benchmarks (100 years)'):
+            show_report_reference(st,c['method'])
+
     elif section==ENGINE_SECTIONS[6]:
         st.caption('Interact with the latest completed engineering assessment without rerunning the mechanical model. Changes apply across both workspaces.')
         stakeholder('engineering')
 elif view=='Risk evaluation & treatment':
-    st.subheader('Risk evaluation and risk treatment')
+    st.subheader('Risk evaluation and risk treatment');st.caption(METHOD_NAMES[c['method']])
     st.caption(f'Current untreated design: {CURVE_NAMES.get(rc["curve"],rc["curve"])} · {rc["domain"]} · {r["n"]:,} draws · α = {rc["alpha"]:.3f}. Treatment does not change hazard.')
     st.info('Treatment uses the latest completed assessment. Submit any engineering changes before evaluating mitigation.')
     a_nav,b_nav=st.columns(2)
@@ -325,18 +340,16 @@ elif view=='Risk evaluation & treatment':
     with st.form('treatment'):
         a,b,d=st.columns(3)
         reduction=a.number_input('Target EDP reduction at every PGA (%)',0.,100.,float(settings['reduction']),1.,format='%.4f',help='Scales every existing EDP realisation by 1 − reduction/100. Original target α 0.70 → 0.40 gives 42.8571%.')
-        priced=b.checkbox('Incremental mitigation cost is known',value=settings['priced'])
-        cost=d.number_input('Upfront incremental cost (€)',min_value=0.,value=float(settings['cost']),step=1000.,help='The final report (p. 40) does not establish additional construction expenditure. Zero is a placeholder until the cost is confirmed.')
         if st.form_submit_button('Evaluate treatment benefits',type='primary'):
-            settings={'reduction':reduction,'priced':priced,'cost':cost};st.session_state.treatment_settings=settings
+            settings={'reduction':reduction,'priced':False,'cost':0.};st.session_state.treatment_settings=settings
     reduction=settings['reduction']; cost=settings['cost']; priced=settings['priced']
     tr=treatment_response(r,rc,reduction)
-    t,nom,pv,fd=valuation(c,r); _,tn,tpv,tfd=valuation(c,tr); e=float(pv[-1]); te=float(tpv[-1]); lim=c['project_cost']*c['acceptable_pct']/100; ft=365*c['years']*(1-c['availability']/100)
+    t,nom,pv,fd=valuation(c,r); _,tn,tpv,tfd=valuation(c,tr); e=float(pv[-1]); te=float(tpv[-1]); lim=economic_allowance(c); ft=365*c['years']*(1-c['availability']/100)
     benefit=e-te; saved_days=fd-tfd; epct=100*benefit/e if e else 0.; fpct=100*saved_days/fd if fd else 0.
-    a,b,d,e_col=st.columns(4);a.metric('Target EDP reduction',f'{reduction:.2f}%');b.metric('Equivalent treated α',f'{rc["alpha"]*tr["scale"]:.3f}');d.metric('Avoided repair loss (PV)',money(benefit));e_col.metric('Avoided downtime',f'{saved_days:.3f} d')
-    st.caption(f'At {c["years"]} years · inflation {c["inflation"]:g}% · discount {c["discount"]:g}% · economic risk reduction {epct:.1f}% · functional risk reduction {fpct:.1f}%.')
+    a,b,d,e_col=st.columns(4);a.metric('Target EDP reduction',f'{reduction:.2f}%');b.metric('Equivalent treated α',f'{rc["alpha"]*tr["scale"]:.3f}');d.metric('Modelled risk reduction (€)',money(benefit));e_col.metric('Avoided downtime',f'{saved_days:.3f} d')
+    st.caption(f'{METHOD_NAMES[c["method"]]} · {c["years"]} years · economic risk reduction {epct:.1f}% · functional risk reduction {fpct:.1f}%.' + ' Undiscounted.')
     a,b=st.columns(2)
-    for col,title,old,newval,limit,unit in [(a,'Economic risk (PV)',e,te,lim,'€'),(b,'Functional risk',fd,tfd,ft,'days')]:
+    for col,title,old,newval,limit,unit in [(a,'Economic risk',e,te,lim,'€'),(b,'Functional risk',fd,tfd,ft,'days')]:
         with col:
             f=fig(title+' — untreated vs treated','Design','Expected loss ('+unit+')');f.update_xaxes(type='category');f.add_bar(x=['Untreated','Treated'],y=[old,newval],text=[money(v) if unit=='€' else f'{v:.3f} d' for v in [old,newval]],textposition='outside',cliponaxis=False,marker_color=['#748da2','#16877e']);f.update_yaxes(range=[0,max(old,newval,1e-9)*1.3]);plot(f)
             plot(budget_chart(title+' · residual risk',newval,limit,unit))
@@ -349,12 +362,6 @@ elif view=='Risk evaluation & treatment':
     for key,label,col in [('loss_e','Economic','#16877e'),('loss_f','Functional','#367eb8')]:
         line(f,r['pga'],r[key],label+' untreated',col);f.add_scatter(x=r['pga'],y=tr[key],name=label+' treated',mode='lines',line=dict(color=col,dash='dash',width=3))
     plot(f)
-    st.subheader('Economic benefit and investment appraisal')
-    a,b,d=st.columns(3);a.metric('Break-even investment (direct repair only)',money(benefit))
-    if priced:
-        b.metric('Net present benefit',money(benefit-cost));d.metric('Benefit / cost ratio',f'{benefit/cost:.2f}' if cost>0 else 'N/A (zero cost)')
-        if benefit>=cost: st.success('The entered cost does not exceed expected direct repair savings under the model.')
-        else: st.info('The entered cost exceeds expected direct repair savings. Other benefits may still justify treatment.')
-    else:
-        b.metric('Net present benefit','Unpriced');d.metric('Benefit / cost ratio','Unpriced');st.info('The original project did not verify an incremental mitigation construction cost. Enter a cost and mark it known to calculate net benefit and benefit/cost ratio.')
-    st.caption('The benefit calculation holds hazard, fault stability, damage thresholds and unit consequences fixed. It assumes uniform EDP reduction rather than verified structural performance. Upfront cost is in base-date euros; avoided downtime is not monetised. No claim of overall safety or economic approval.')
+    st.subheader('Modelled risk reduction')
+    st.metric('Undiscounted economic risk reduction',money(benefit))
+    st.caption('This difference is not a forecast of cumulative repair savings or net present benefit. Treatment performance remains an unverified engineering target.')

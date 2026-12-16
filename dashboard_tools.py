@@ -1,19 +1,24 @@
-"""V1.2 display and treatment helpers. Does not change the baseline model."""
+"""Dashboard presentation and treatment helpers; report-compatible weighting."""
 import numpy as np
 import plotly.graph_objects as go
-from scipy.special import ndtr
+from model import COURSE, interval_probs, fragility_samples, damage_probs, scenario_consequences, risk_at
 
 D2_MEDIANS = [8., 12., 18., 30., 60.]
 D1_MEDIANS = [6., 10., 16., 30., 60.]
 TREATMENT_DEFAULT = 100*(1-0.4/0.7)
 
-def scenario_chart(r):
-    ids=[f'H{i+1}' for i in range(len(r['rates']))]
-    rates=[float(v) for v in r['rates']]; pga=[float(v) for v in r['pga']]
-    f=go.Figure(go.Bar(x=ids,y=rates,text=[f'{v:.5f}' for v in rates],textposition='outside',cliponaxis=False,marker=dict(color='#367eb8',line=dict(width=0)),customdata=pga,hovertemplate='%{x}<br>PGA: %{customdata:.3f} g<br>Annual rate: %{y:.6f} yr⁻¹<extra></extra>'))
-    f.update_layout(title='Hazard scenarios — annual occurrence rates',template='plotly_white',height=420,margin=dict(l=70,r=25,t=65,b=80),font=dict(color='#17324a',size=13),showlegend=False)
+def scenario_chart(r,years=None,method=None):
+    years=r.get('years',100) if years is None else years
+    if method not in (None,COURSE): raise ValueError('Only course formulation supported.')
+    rates=np.asarray(r['rates']); pga=np.asarray(r['pga']); h=interval_probs(rates,years)
+    ids=[f'H{i+1}' for i in range(len(rates))]
+    values=h
+    title='Hazard scenarios — interval probabilities'
+    ylabel=f'Interval probability in {years} years'
+    f=go.Figure(go.Bar(x=ids,y=values.tolist(),text=[f'{v:.2%}' for v in values],textposition='outside',cliponaxis=False,marker=dict(color='#367eb8',line=dict(width=0)),customdata=np.column_stack([pga,rates,h]).tolist(),hovertemplate='%{x}<br>PGA: %{customdata[0]:.3f} g<br>Annual occurrence rate: %{customdata[1]:.6f} yr⁻¹<br>Interval probability: %{customdata[2]:.2%}<extra></extra>'))
+    f.update_layout(title=title,template='plotly_white',height=420,margin=dict(l=70,r=25,t=65,b=80),font=dict(color='#17324a',size=13),showlegend=False)
     f.update_xaxes(type='category',categoryorder='array',categoryarray=ids,tickmode='array',tickvals=ids,ticktext=[f'{a}<br>{b:.3f} g' for a,b in zip(ids,pga)],title='Scenario / representative PGA')
-    f.update_yaxes(type='linear',range=[0,max(rates)*1.28],title='Annual occurrence rate (yr⁻¹)',tickformat='.3f')
+    f.update_yaxes(type='linear',range=[0,max(values.max()*1.28,1e-9)],title=ylabel,tickformat='.1%')
     return f
 
 def budget_chart(label,value,limit,unit):
@@ -23,7 +28,7 @@ def budget_chart(label,value,limit,unit):
         f=go.Figure(go.Pie(labels=['No risk and no allowance'],values=[1],hole=.76,marker_colors=['#dbe6ed'],textinfo='none',hoverinfo='skip',sort=False)); center='0 / 0'
     else:
         labels=['Allowance used','Allowance remaining','Risk above allowance']; vals=[inside,remaining,excess]; colors=['#16877e','#e1eaf0','#d15b52']; keep=[i for i,v in enumerate(vals) if v>0]
-        f=go.Figure(go.Pie(labels=[labels[i] for i in keep],values=[vals[i] for i in keep],marker_colors=[colors[i] for i in keep],hole=.76,sort=False,direction='clockwise',rotation=90,textinfo='none',customdata=[fmt(vals[i]) for i in keep],hovertemplate='%{label}<br>%{customdata}<extra></extra>'))
+        f=go.Figure(go.Pie(labels=[labels[i] for i in keep],values=[vals[i] for i in keep],hole=.76,sort=False,direction='clockwise',rotation=90,textinfo='none',customdata=[fmt(vals[i]) for i in keep],hovertemplate='%{label}<br>%{customdata}<extra></extra>'))
         center=f'{100*value/limit:.2f}%' if limit else 'No allowance'
     f.update_layout(title=dict(text=label,x=.5),annotations=[dict(text=f'<b>{center}</b><br><span style="font-size:11px">of allowance</span>',x=.5,y=.5,showarrow=False,font=dict(size=21,color='#17324a'))],height=295,template='plotly_white',margin=dict(l=8,r=8,t=48,b=15),legend=dict(orientation='h',x=.5,xanchor='center',y=-.06),font=dict(color='#17324a',size=12))
     return f
@@ -36,12 +41,11 @@ def wavelength_chart():
     return f
 
 def treatment_response(r,rc,reduction):
-    """Re-evaluate V3–V5 on the exact same conditional V2 sample, scaled uniformly."""
+    """Scale the same V2 realisations, recalculate V3–V5, retain consequences per bin."""
     if not 0<=reduction<=100: raise ValueError('EDP reduction must be in [0,100].')
-    scale=1-reduction/100; med=np.asarray(rc['medians'][:5 if rc['ds5'] else 4]); costs=np.asarray(rc['costs'][:len(med)+1]); days=np.asarray(rc['days'][:len(med)+1]); beta=rc['beta']
-    fr=[]
-    for sample in r['edp']:
-        d=np.asarray(sample)*scale
-        z=np.log(np.maximum(d,1e-300)); fr.append([float(ndtr((z-np.log(m))/beta).mean()) for m in med])
-    fr=np.asarray(fr); probs=np.column_stack([1-fr[:,0],fr[:,:-1]-fr[:,1:],fr[:,-1]])
-    return dict(annual_e=float(np.dot(r['rates'],probs@costs)),annual_f=float(np.dot(r['rates'],probs@days)),fragility=fr,probabilities=probs,loss_e=probs@costs/rc['asset_cost'],loss_f=probs@days/77,scale=scale)
+    scale=1-reduction/100; med=np.asarray(rc['medians'][:5 if rc['ds5'] else 4]); beta=rc['beta']
+    fr=np.array([fragility_samples(np.asarray(s)*scale,med,beta).mean(axis=0) for s in r['edp']]); probs=damage_probs(fr)
+    ce,cf=scenario_consequences(rc,probs)
+    tr=dict(rates=r['rates'],pga=r['pga'],Ce=ce,Cf=cf,fragility=fr,probabilities=probs,loss_e=ce/rc['asset_cost'],loss_f=cf/77,scale=scale)
+    re,rf=risk_at(rc,tr);tr.update(economic=float(re.sum()),functional=float(rf.sum()),cost_contrib=re,day_contrib=rf)
+    return tr
